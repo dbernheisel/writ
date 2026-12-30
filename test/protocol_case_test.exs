@@ -446,6 +446,15 @@ defmodule Writ.ProtocolCaseTest do
     assert text =~ "sent :retry to shopper, which the protocol doesn't have there"
   end
 
+  test "needs to see the state that its tests name" do
+    assert_raise ArgumentError, ~r/need to know the state of Cart, .*open, paying, closed/, fn ->
+      Writ.ProtocolCase.plan!(
+        [server: Cart, file: "../examples/protocols/checkout.md", process: :cart],
+        __ENV__
+      )
+    end
+  end
+
   test "asks for the values it can't make up" do
     assert [{_, text}] = cart(@cart, "{:declined}")
     assert text =~ "the server crashed"

@@ -412,7 +412,7 @@ defmodule Writ.TopicsTest do
     assert parse.(@pubsub <> "\n" <> @pubsub) =~ "already declared"
   end
 
-  # What Voxus, a large project, has around its broadcasts.
+  # As a large project has around its broadcasts.
   test "reads code that matches on strings and binaries", %{tmp_dir: dir} do
     row = ~S(| `"stock:" <> _` | `Shop.PubSub` | shelf |)
 
@@ -442,7 +442,7 @@ defmodule Writ.TopicsTest do
     end
   end
 
-  # As in Voxus: the function that broadcasts once a transaction is over, with a helper for the
+  # As in a Phoenix context: the function that broadcasts once a transaction is over, with a helper for the
   # topic, is in another module than the one that says what to send.
   test "follows a broadcast through another module's helpers", %{tmp_dir: dir} do
     row = ~S(| `"stock:" <> _` | `Shop.PubSub` | shelf |)
@@ -478,7 +478,7 @@ defmodule Writ.TopicsTest do
     assert text =~ "Inventory.run/1 sends Shelf"
   end
 
-  # As in Voxus, where an Ash resource says which event a change announces.
+  # An Ash resource says which event a change announces.
   describe "options that a resource gives a module" do
     @announce """
     defmodule Announce do

@@ -35,6 +35,8 @@ defmodule Writ.Protocol.Explorer do
       waiting: %{},
       findings: %{},
       order: [],
+      # Messages that a process doesn't get because it stops, or has.
+      lost: %{},
       fired: MapSet.new(),
       reached: MapSet.new(Enum.map(initial.p, & &1)),
       sent: MapSet.new(),
@@ -52,7 +54,8 @@ defmodule Writ.Protocol.Explorer do
     findings =
       if findings == [], do: coverage(p, acc), else: findings
 
-    %Report{protocol: p, findings: findings, states: map_size(acc.parents)}
+    lost = acc.lost |> Enum.sort() |> Enum.map(&elem(&1, 1))
+    %Report{protocol: p, findings: findings ++ lost, states: map_size(acc.parents)}
   end
 
   defp loop(queue, ctx, acc) do
@@ -68,7 +71,7 @@ defmodule Writ.Protocol.Explorer do
         {queue, acc} =
           Enum.reduce(steps, {queue, acc}, fn
             {:ok, label, next, info}, {queue, acc} ->
-              acc = note(acc, next, info)
+              acc = acc |> note(next, info) |> lost(info.lost, state, label, ctx)
 
               case acc.parents do
                 %{^next => {next_id, _}} ->
@@ -126,6 +129,25 @@ defmodule Writ.Protocol.Explorer do
         sent: Enum.into(info.sent, acc.sent),
         reached: Enum.into(next.p, acc.reached)
     }
+  end
+
+  # The search is breadth-first, so the first run that loses a message is the shortest.
+  defp lost(acc, lost, state, label, ctx) do
+    for {name, from, to} <- lost, not is_map_key(acc.lost, {to, name}), reduce: acc do
+      acc ->
+        text =
+          "#{to} can stop without ever getting #{name} from #{sender(from)}, " <>
+            "and a message to a stopped process is lost"
+
+        line = ctx.p.messages[name].line
+
+        finding = %{
+          Finding.note(:lost_message, text, ctx.p.source, line)
+          | trace: trace(acc, state) ++ [label]
+        }
+
+        put_in(acc.lost[{to, name}], finding)
+    end
   end
 
   defp record(acc, key, finding, trace) do
@@ -263,7 +285,7 @@ defmodule Writ.Protocol.Explorer do
 
       for {message, label} <- outcomes do
         case enqueue(state, {:task, task}, owner, message, ctx) do
-          {:ok, next} -> {:ok, label, next, %{rules: [], sent: []}}
+          {:ok, next} -> {:ok, label, next, %{rules: [], sent: [], lost: []}}
           {:error, key, finding} -> {:error, key, finding, label}
         end
       end
@@ -271,13 +293,15 @@ defmodule Writ.Protocol.Explorer do
   end
 
   defp step({:ok, next, log, fired}, heard, rule) do
+    {lost, log} = Enum.split_with(log, &is_tuple/1)
     detail = if log == [], do: "", else: ": " <> Enum.join(log, ", ")
     sent = for "sends " <> rest <- log, do: rest
     sent = sent ++ for "calls " <> rest <- log, [_, m] = String.split(rest, " with "), do: m
-    {:ok, "#{heard}#{detail} (line #{rule.line})", next, %{rules: fired, sent: sent}}
+    {:ok, "#{heard}#{detail} (line #{rule.line})", next, %{rules: fired, sent: sent, lost: lost}}
   end
 
   defp step({:error, key, finding, log}, heard, rule) do
+    log = Enum.reject(log, &is_tuple/1)
     detail = if log == [], do: "", else: ": " <> Enum.join(log, ", ")
     {:error, key, finding, "#{heard}#{detail} (line #{rule.line})"}
   end
@@ -454,7 +478,8 @@ defmodule Writ.Protocol.Explorer do
         [{:error, {:call_to_stopped, caller, process}, finding, "stops"}]
 
       [] ->
-        queues = Map.reject(state.q, fn {{_, to}, _} -> to == process end)
+        {dropped, queues} = Map.split_with(state.q, fn {{_, to}, _} -> to == process end)
+        lost = for {{from, _}, messages} <- dropped, {:msg, m} <- messages, do: {m, from, process}
         tasks = Enum.reject(state.t, fn {_, owner} -> owner == process end)
 
         replies =
@@ -463,7 +488,7 @@ defmodule Writ.Protocol.Explorer do
         [
           {:ok,
            %{state | p: Map.put(state.p, process, :stopped), q: queues, t: tasks, r: replies},
-           "stops"}
+           ["stops" | lost]}
         ]
     end
   end
@@ -508,8 +533,15 @@ defmodule Writ.Protocol.Explorer do
 
   defp deliver(state, from, to, message, entry, ctx) do
     case enqueue(state, from, to, message, ctx) do
-      {:ok, state} -> {:ok, state, entry}
-      {:error, key, finding} -> {:error, key, finding, entry}
+      {:ok, state} when :erlang.map_get(to, state.p) == :stopped ->
+        {:msg, name} = message
+        {:ok, state, [entry, {name, from, to}]}
+
+      {:ok, state} ->
+        {:ok, state, entry}
+
+      {:error, key, finding} ->
+        {:error, key, finding, entry}
     end
   end
 

@@ -211,6 +211,28 @@ defmodule Writ.ProtocolTest do
       assert finding(report, :call_to_stopped)
     end
 
+    test "notes a message that a stopped process never gets" do
+      messages = "| quit | cast | boss | worker | |\n| job | cast | client | worker | |"
+
+      markdown =
+        protocol(
+          "| boss | client | a, b | a |\n| client | client | a, b | a |\n| worker | server | open | open |",
+          messages,
+          """
+          | boss | a | | | quit → worker | b |
+          | client | a | | | job → worker | b |
+          | worker | open | quit | | | stop |
+          | worker | open | job | | | |
+          """
+        )
+
+      # It can be meant, so it doesn't fail.
+      assert {:ok, report} = check(markdown)
+      assert [%{severity: :note, code: :lost_message} = lost] = report.findings
+      assert lost.message =~ "worker can stop without ever getting job from client"
+      assert lost.trace != []
+    end
+
     test "finds a run that stops before it is finished" do
       report =
         failed(

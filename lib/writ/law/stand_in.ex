@@ -26,6 +26,8 @@ if Code.ensure_loaded?(Lynx.Case) do
         finished: spec.finished,
         state: spec.initial,
         value: value,
+        # How many more turns a client takes.
+        turns: spec.turns,
         pids: %{},
         # What the server under the law sent since it last said what to expect.
         seen: [],
@@ -88,8 +90,11 @@ if Code.ensure_loaded?(Lynx.Case) do
       %{s | pids: pids}
     end
 
+    # After its last turn it has one more, only to hear whether it should have got what it did.
+    def turn(%{turns: 0} = s), do: {:ok, inbox(s, 0)}
+
     def turn(s) do
-      s = inbox(s, 0)
+      s = inbox(%{s | turns: s.turns - 1}, 0)
 
       case {kept(s.kept, [], s), starting(s.rules, s.state)} do
         {{message, kept}, []} ->

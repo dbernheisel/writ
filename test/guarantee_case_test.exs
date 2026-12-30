@@ -66,6 +66,12 @@ defmodule Writ.GuaranteeCaseTest do
   alias Writ.Fixtures.{BadBilling, Billing}
   alias Writ.Guarantees.{Check, Proof}
 
+  defmodule Capped do
+    def fee(_kind), do: 1_000_000
+    def cap(:gift), do: nil
+    def cap(:card), do: 2_000_000
+  end
+
   defmodule Owner do
     def values(:kind), do: [:member, :guest]
     def values(:cents), do: 0..5
@@ -225,6 +231,27 @@ defmodule Writ.GuaranteeCaseTest do
       result = run(row)
       assert is_binary(result) == true?, "#{row}: #{inspect(result)}"
     end
+  end
+
+  test "a limit that isn't a number doesn't hold" do
+    assert is_binary(
+             run("| fee(kind) | kind: :card | result is at most cap(kind) |", module: Capped)
+           )
+
+    for row <- ["result is at most cap(kind)", "result is from 0 to cap(kind)"] do
+      assert {:failed, message} = run("| fee(kind) | kind: :gift | #{row} |", module: Capped)
+      assert message =~ "can't be compared: cap(:gift) is nil, not a number"
+    end
+  end
+
+  test "a row without its first | is an error, not left out" do
+    error =
+      assert_raise Diagnostic, fn ->
+        parse!("| f(1) | | result is 0 |\nf(2) | | result is 0 |")
+      end
+
+    assert error.line == 8
+    assert error.detail =~ "a table's rows start with |"
   end
 
   test "counts and lists every combination" do

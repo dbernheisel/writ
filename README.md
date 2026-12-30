@@ -3,16 +3,37 @@
 Writ checks your Elixir code against business rules written in Markdown, when the project compiles and in its tests. It covers three kinds:
 
 - A **policy** is a set of decision tables: which facts lead to which answer. Writ checks that every combination has exactly one answer, and generates the functions that give it.
-- A **protocol** says which processes a system has, what they send each other, and what each does next. Writ explores it for deadlocks and lost messages, checks your GenServers against it, and generates their tests.
+- A **protocol** says which processes a system has, what they send each other, and what each does next. Writ explores it for deadlocks and for messages that nothing handles, checks your GenServers against it, and generates their tests.
 - A **guarantee** is a sentence about a function that has to be true for every argument. Writ runs every case, proves it, or samples it, and says which.
 
-Writ requires Elixir 1.20. Its core has no external dependencies. Two optional ones add checks to your tests: [StreamData](https://hexdocs.pm/stream_data) for random data, and [Lynx](https://hexdocs.pm/lynx), which needs Lean, for proofs. Ecto reflection is available when the consuming application already uses Ecto. To use a local checkout from another Mix project, add `{:writ, path: "../writ"}` to its dependencies.
+## Install
+
+Writ requires Elixir 1.20. It isn't on Hex yet, so add it from GitHub:
+
+```elixir
+def deps do
+  [
+    {:writ, github: "dbernheisel/writ"},
+
+    # Optional, and only for tests
+    {:stream_data, "~> 1.2", only: :test},
+    {:lynx, "~> 0.4.0", only: :test, runtime: false}
+  ]
+end
+```
+
+Writ itself has no required dependencies. Everything that runs when your project compiles works without the two optional ones, which add to your tests:
+
+- [StreamData](https://hexdocs.pm/stream_data) makes random data for `walks:` and for guarantees with too many cases to run them all.
+- [Lynx](https://hexdocs.pm/lynx) is for proofs. It needs [Lean](https://lean-lang.org), and its first compile takes a few minutes.
+
+Writ reads the enums of your Ecto schemas if your application has Ecto.
 
 The example below is an order in a shop. A policy decides how it is taxed, and a protocol describes how it is paid.
 
 ## Decide with a policy
 
-The fictional sales-tax example shows how the same sale can receive standard treatment or qualify for a tax holiday on a particular date. Copy [common.md](examples/sales_tax/common.md) and [north.md](examples/sales_tax/north.md) to `lib/policy` in the consuming application. A rule is a row, and rows in a region's file win over the common ones:
+The fictional sales-tax example shows how the same sale can receive standard treatment or qualify for a tax holiday on a particular date. Copy [common.md](https://github.com/dbernheisel/writ/blob/main/examples/sales_tax/common.md) and [north.md](https://github.com/dbernheisel/writ/blob/main/examples/sales_tax/north.md) to `lib/policy` in the consuming application. A rule is a row, and rows in a region's file win over the common ones:
 
 ```markdown
 | Rule | Tax Code | Nexus | From | Until | Output | Evidence |
@@ -46,6 +67,8 @@ defmodule SalesTaxPolicy do
     ]
 end
 ```
+
+`approved:` is what the rules were written for. A plain struct has no list of its own to compare it with. With an [Ecto schema](docs/facts.md), leave out `fields:` and write out `approved:`, and a value that someone adds to an enum stops the compilation until a rule covers it.
 
 Each decision becomes a function with a typed result. This one is named `fetch_` because some of its rows are `uncovered`, which means that a person has to decide:
 
@@ -194,7 +217,7 @@ Writ checks that it takes every message in every state, in a function head or in
 error: lib/order.ex:25: Order has no branch for rejected while charging
 ```
 
-It checks the other side as well. Every `GenServer.call`, `GenServer.cast`, and `send` in the project has to send the order something that the protocol has. If `pay/1` sent `:pya`, and a page forgot that a payment can be declined, `mix compile` would fail with:
+It checks the other side as well. Where Writ can tell that a `GenServer.call`, `GenServer.cast`, or `send` in the project goes to the order, it has to be something that the protocol has. If `pay/1` sent `:pya`, and a page forgot that a payment can be declined, `mix compile` would fail with:
 
 ```text
 error: lib/order.ex:6: Order.pay/1 calls Order :pya, but lib/order.md has no such call to order
@@ -231,7 +254,7 @@ end
 
 ### Random walks
 
-Each of those tests tries one transition. With `{:stream_data, "~> 1.2", only: :test}` in your dependencies, `walks: 100` also takes the server along 100 random ways through its protocol, and cuts a failure down to the fewest steps that show it:
+Each of those tests tries one transition. With `{:stream_data, "~> 1.2", only: :test}` in your dependencies, `walks: 100` also takes the server along 100 random ways through its protocol, and shortens a failure to a few steps that still show it:
 
 ```elixir
 use Writ.ProtocolCase, server: Order, walks: 100, async: true
@@ -246,7 +269,7 @@ order: 1 of 4 transitions weren't reached in 100 random walks
 
 ## Prove the server
 
-Walks are a sample. `Writ.LynxCase` follows every run instead: each choice that the shopper and the gateway can make, in every order that their messages can arrive. Add `{:lynx, "~> 0.4.0", only: :test}`, install Lean, and put this in `test/order_law_test.exs`:
+Walks are a sample. `Writ.LynxCase` follows every run of up to three turns of the shopper: each choice that the shopper and the gateway can make, in every order that their messages can arrive. Add `{:lynx, "~> 0.4.0", only: :test}`, install Lean, and put this in `test/order_law_test.exs`:
 
 ```elixir
 defmodule OrderLawTest do
@@ -259,7 +282,7 @@ defmodule OrderLawTest do
 end
 ```
 
-Lynx translates the compiled server, with the policy that it asks, and Lean checks the result. The proof is for this sale, one process of each kind, and at most three turns for the shopper. It suits servers that mostly decide something; one that uses ETS or `Registry` often can't be translated.
+Lynx translates the compiled server, with the policy that it asks, and Lean checks the result. The proof is for this sale, with one process of each kind. What takes the shopper more than three turns isn't checked, unless you raise `turns:`. It suits servers that mostly decide something; one that uses ETS or `Registry` often can't be translated.
 
 ## Guarantee a function
 
@@ -319,14 +342,14 @@ Writ compares it with your calls and with the dependency's compiled code, so an 
 | Check | How sure it is |
 | --- | --- |
 | A policy has an answer, and only one, for all approved facts | Every combination is checked |
-| Callers handle each outcome of a policy | Certain for a `case` on the result; other uses aren't checked |
-| A protocol can't deadlock or lose a message | Every order of messages is explored, for the processes in the file |
-| A server takes every message in every state | Decided by Elixir's type checker; what it can't decide is a warning, which fails strict mode |
-| A message to a server is one that it takes | Decided by Elixir's type checker, when Writ can tell which server gets it; `writ: [calls: :all]` makes any call that isn't proven an error |
+| Callers handle each outcome of a policy | In a `case` on the result, an outcome that no clause can match is an error, and one that Elixir's type checker can't decide is a warning. `with`, `=`, and function heads aren't checked |
+| In a protocol, no message arrives where no row handles it, no processes wait for each other, and each call can be answered | Every order of messages is explored, for one instance of each process and up to 3 waiting messages from one process to another; more is an error. Call timeouts, monitors, and crashes aren't part of it |
+| A server takes every message in every state | Decided by Elixir's type checker, for the shapes in the protocol; what it can't decide fails strict mode, the default. The code after that can still raise |
+| A message to a server is one that it takes | Decided by Elixir's type checker, when Writ can tell which server gets it. `writ: [calls: :all]` makes a call, a cast, or a send to a name that isn't proven an error. Writ doesn't see `apply(GenServer, …)` or `:timer.send_interval`, and only notes a `send` to a pid that it doesn't know |
 | A broadcast is one that each listener takes | As for other messages, for the topics in the protocol's `Topics` table |
 | A server's replies, messages, and next states | The compiler finds visible contradictions; the generated tests check the data that you give them, and walks a random sample |
-| A server follows its protocol in every run, with `Writ.LynxCase` | Proven by Lean, for the data in `start` and `message` and a limited number of turns |
-| A guarantee about a function | The test prints it: all cases checked, proven, or only sampled |
+| A server follows its protocol in every run, with `Writ.LynxCase` | Proven by Lean, for one instance of each process, the data in `start` and `message`, and a limited number of turns. It relies on Lynx's translation, and on Writ's stand-in for the GenServer loop |
+| A guarantee about a function | The test prints it: all cases checked, proven, or only sampled. All three are for the values that `For` allows |
 
 Writ doesn't have a type system of its own. It asks Elixir's, which has no public interface yet, so Writ is tied to Elixir 1.20. It checks at the start that the type checker answers a few known questions as expected, and stops the compilation if not.
 
@@ -334,13 +357,20 @@ A protocol describes your system as you wrote it. Writ can't know about a proces
 
 ## Guides
 
+- [How it works](docs/how_it_works.md)
 - [Existing structs and Ecto schemas](docs/facts.md)
 - [Markdown format and matching rules](docs/policy-format.md)
 - [Compilation and replay](docs/compilation.md)
 - [Protocols, servers, and generated tests](docs/protocols.md)
 - [Guarantees about functions](docs/guarantees.md)
-- [A larger protocol: checkout](examples/protocols/checkout.md)
+- [A complex decision table: sales tax in three states](docs/sales_tax_2026.md)
+- [Protocols: a new event on a PubSub topic](docs/order_events.md)
+- [Guarantees: the rules of a billing module](docs/billing.md)
 
-## Build the documentation
+## Contributing
 
-Run `mix docs` to generate the ExDoc site. The Writ module page uses this README, and the guides and example policy files are available in the sidebar.
+[mise](https://mise.jdx.dev) installs the versions of Elixir, Erlang, and Lean in `mise.toml`. Then `mix deps.get` and `mix test --warnings-as-errors` run everything. The first run builds Lynx's Lean library, which takes a few minutes. `mix docs` builds the documentation.
+
+## License
+
+[MIT](LICENSE)

@@ -298,7 +298,8 @@ defmodule Writ.Callers do
         # A map has no order of its own, not even from one compilation to the next.
         messages:
           for({_, message} <- protocol.messages, message.to == process, do: message)
-          |> Enum.sort_by(&{&1.line, &1.name}),
+          |> Enum.sort_by(&{&1.line, &1.name})
+          |> shaped(module),
         inside: inside(module)
       }
     else
@@ -321,6 +322,25 @@ defmodule Writ.Callers do
       end
 
     %{protocol: nil, messages: messages, inside: MapSet.new()}
+  end
+
+  # A name without a Pattern is an atom or a tuple that starts with it. Which one is what the
+  # server's clauses take, as Conformance reads them, so that no sender can use the other.
+  defp shaped(messages, module) do
+    if Enum.any?(messages, &match?({:tag, _}, &1.pattern)) do
+      shapes = Copy.shapes(Beams.at(module.name, module.path) || %{})
+
+      for %{pattern: pattern} = message <- messages do
+        with {:tag, name} <- pattern,
+             [_ | _] = sizes <- shapes[name] do
+          Map.put(message, :takes, for(size <- Enum.sort(sizes), do: Pattern.sized(name, size)))
+        else
+          _ -> message
+        end
+      end
+    else
+      messages
+    end
   end
 
   # The functions that a server runs itself, which Conformance reads.
@@ -807,14 +827,14 @@ defmodule Writ.Callers do
       for server <- ctx.servers,
           {message, index} <- Enum.with_index(server.messages),
           message.kind == kind,
-          do: {{:message, server.module, index}, patterns(message.pattern, copy)}
+          do: {{:message, server.module, index}, taken(message, copy)}
 
     # Whether it's certainly one of a server's messages, whatever the types that aren't known.
     all =
       for %{protocol: %{}} = server <- ctx.servers,
           do:
             {{:proven, server.module},
-             for(m <- server.messages, m.kind == kind, p <- patterns(m.pattern, copy), do: p)}
+             for(m <- server.messages, m.kind == kind, p <- taken(m, copy), do: p)}
 
     alike = for name <- names(ctx.servers), do: {{:named, name}, patterns({:tag, name}, copy)}
 
@@ -829,6 +849,9 @@ defmodule Writ.Callers do
         uniq: true,
         do: name
   end
+
+  defp taken(message, copy),
+    do: message |> Map.get(:takes, [message.pattern]) |> Enum.flat_map(&patterns(&1, copy))
 
   defp patterns(pattern, copy) do
     for {pattern, guard} <- Pattern.matches(pattern, copy),

@@ -987,7 +987,7 @@ defmodule Writ.ConformanceTest do
       end
     end
 
-    # As it once was in Shade, where this never ended.
+    # This once never ended.
     @tag timeout: 20_000
     test "is found where its result goes into another function", context do
       body = "{:noreply, tidy(Map.update!(state, :log, fn _ -> label(status) end))}"
@@ -1087,6 +1087,61 @@ defmodule Writ.ConformanceTest do
   defp shelf(context, source, opts \\ []) do
     {:ok, protocol} = Protocol.parse("stock.md", @stock)
     Protocol.check_module(protocol, :shelf, compile(context, source), opts)
+  end
+
+  # What strings and numbers stand for in a copy are atoms, which the code must not notice.
+  test "a clause that can't take a string or number doesn't count as one that does", context do
+    for {pattern, clause, expected} <- [
+          {~S({:sort, "newest"}), ~S[{:sort, "newest"}, state], :ok},
+          {~S({:sort, "newest"}), ~S[{:sort, "new" <> _}, state], :ok},
+          {~S({:sort, "newest"}), ~S[{:sort, o}, state) when is_binary(o], :ok},
+          {~S({:sort, "newest"}), ~S[{:sort, o}, state) when not is_atom(o], :ok},
+          {~S({:sort, "newest"}), ~S[{:sort, o}, state) when is_atom(o], :error},
+          {~S({:sort, "newest"}), ~S[{:sort, "old" <> _}, state], :error},
+          {~S({:sort, "newest"}), ~S[{:sort, <<"new", _>>}, state], :error},
+          {~S({:sort, "newest"}), ~S[{:sort, <<_::binary-size(2)>>}, state], :error},
+          {~S({:n, 1}), ~S[{:n, n}, state) when is_integer(n], :ok},
+          {~S({:n, 1}), ~S[{:n, n}, state) when is_atom(n], :error},
+          {~S(%{event: "sold_out"}), ~S[%{event: e}, state) when is_atom(e], :error},
+          {~S({:a, atom}), ~S[{:a, a}, state) when is_atom(a], :ok}
+        ] do
+      {:ok, protocol} =
+        Protocol.parse("list.md", """
+        # List
+
+        ## Processes
+
+        | Process | Kind | States | Starts in |
+        | --- | --- | --- | --- |
+        | page | client | here | here |
+        | list | server | open | open |
+
+        ## Messages
+
+        | Message | Kind | From | To | Pattern | Replies |
+        | --- | --- | --- | --- | --- | --- |
+        | change | cast | page | list | `#{pattern}` | |
+
+        ## Transitions
+
+        | Process | In | On | Reply | Send | Next |
+        | --- | --- | --- | --- | --- | --- |
+        | list | open | change | | | |
+        """)
+
+      code = """
+      defmodule List do
+        use GenServer
+        def init(_), do: {:ok, %{}}
+        def handle_cast(#{clause}), do: {:noreply, state}
+      end
+      """
+
+      {result, report} =
+        Protocol.check_module(protocol, :list, compile(context, code), strict: true)
+
+      assert result == expected, inspect({pattern, clause, report.findings})
+    end
   end
 
   test "helpers that call each other many times over don't slow it down", context do

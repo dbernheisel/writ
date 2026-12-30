@@ -453,14 +453,32 @@ defmodule Writ.Types.Copy do
 
   @doc false
   def sizes_in(definitions) do
+    for {name, sizes} <- shapes(definitions),
+        size = Enum.min(sizes -- [1], fn -> nil end),
+        into: %{},
+        do: {name, size}
+  end
+
+  @doc """
+  All the sizes, with 1 for the atom itself: `%{ring: [1, 3]}`.
+  """
+  def shapes(definitions) do
     for {_, {_, _, clauses}} <- definitions,
         {_, params, _, body} <- clauses,
         head <- [params | heads(body)],
-        {name, size} <- tuples(head),
-        reduce: %{} do
-      sizes -> Map.update(sizes, name, size, &min(&1, size))
+        {name, size} <- tuples(head) ++ atoms(head),
+        uniq: true do
+      {name, size}
     end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
+
+  # Those that a clause takes on their own, and not as a part of something.
+  defp atoms([{:when, _, args}]), do: atoms(args)
+  defp atoms([{:<-, _, [pattern, _]}]), do: atoms([pattern])
+  defp atoms(head) when is_list(head), do: for(name <- head, is_atom(name), do: {name, 1})
+  defp atoms({:when, _, [pattern | _]}), do: atoms([pattern])
+  defp atoms(name), do: atoms([name])
 
   defp heads(body) do
     {_, heads} =
@@ -726,8 +744,21 @@ defmodule Writ.Types.Copy do
     start = with [{:"::", _, [text, _]} | _] <- parts, do: text, else: (_ -> List.first(parts))
 
     case starts?(start, copy) do
-      nil -> binary(meta, parts, at)
-      prefix -> literal(starting(prefix), copy)
+      nil ->
+        # What comes after the start can make it one that is told apart.
+        start = if is_binary(start), do: start, else: ""
+
+        held =
+          for text <- copy.literals, is_binary(text), String.starts_with?(text, start), do: text
+
+        values = [binary(meta, parts, at) | Enum.map(held, &literal(&1, copy))]
+
+        if held == [],
+          do: hd(values),
+          else: Types.cases(Types.unknown(), Enum.with_index(values, &{&2, &1}))
+
+      prefix ->
+        literal(starting(prefix), copy)
     end
   end
 
@@ -978,7 +1009,7 @@ defmodule Writ.Types.Copy do
 
   defp pattern({:<<>>, meta, segments}, {seen, parts}, {%{literals: [_ | _]}, _, _} = at) do
     var = {:writ, [version: next(at)] ++ Keyword.take(meta, [:line]), nil}
-    prefix = with [text | _] when is_binary(text) <- segments, do: text, else: (_ -> "")
+    prefix = prefix(segments)
 
     vars =
       for {:"::", _, [{name, _, context} = var, _]} <- segments,
@@ -1013,6 +1044,27 @@ defmodule Writ.Types.Copy do
 
   defp pattern(other, acc, _at), do: {other, acc}
 
+  # Only `"text" <> rest` is decided by how a string starts. Of others, the text that they start
+  # with can only rule strings out.
+  defp prefix([first | rest]) do
+    text =
+      case first do
+        text when is_binary(text) -> text
+        {:"::", _, [text, {:binary, _, _}]} when is_binary(text) -> text
+        _ -> nil
+      end
+
+    case rest do
+      [{:"::", _, [{_, _, _}, {:binary, _, context}]}] when text != nil and is_atom(context) ->
+        {text, true}
+
+      _ ->
+        {text || "", false}
+    end
+  end
+
+  defp prefix([]), do: {"", false}
+
   defp named_struct(struct, fields),
     do: [{:__struct__, struct} | Keyword.delete(fields, :__struct__)]
 
@@ -1035,6 +1087,21 @@ defmodule Writ.Types.Copy do
       else: known(call, value, Enum.filter(copy.literals, &Types.type?(@tells[test], &1)), copy)
   end
 
+  # The atoms that stand for strings and numbers aren't atoms in the code.
+  defp in_guard({{:., dot, [:erlang, :is_atom]}, meta, [value]}, %{literals: [_ | _]} = copy) do
+    call = {{:., dot, [:erlang, :is_atom]}, [writ_done: true] ++ clean(meta), [value]}
+
+    if meta[:writ_done] do
+      call
+    else
+      for literal <- copy.literals, reduce: call do
+        guard ->
+          other = Types.remote(:erlang, :"=/=", [value, literal(literal, copy)])
+          Types.remote(:erlang, :andalso, [guard, other])
+      end
+    end
+  end
+
   defp in_guard({name, meta, args}, _copy) when is_list(meta), do: {name, clean(meta), args}
 
   defp in_guard(value, copy) when is_binary(value) or is_number(value),
@@ -1049,13 +1116,22 @@ defmodule Writ.Types.Copy do
     end)
   end
 
-  defp starts(var, prefix, copy) do
+  defp starts(var, {prefix, decided?}, copy) do
     binary = {{:., [], [:erlang, :is_binary]}, [writ_done: true], [var]}
+    # What stands for all strings that start like this can start like the longer prefix too.
+    open = for text <- copy.prefixes, String.starts_with?(prefix, text), do: starting(text)
 
     starting =
-      for text <- copy.literals, is_binary(text), String.starts_with?(text, prefix), do: text
+      for text <- copy.literals,
+          is_binary(text),
+          String.starts_with?(text, prefix) or text in open,
+          do: text
 
-    known(binary, var, starting, copy)
+    guard = known(binary, var, starting, copy)
+
+    if decided? and not Enum.any?(starting, &(&1 in open and not String.starts_with?(&1, prefix))),
+      do: guard,
+      else: all([guard, Types.remote(:erlang, :<, [var, var])])
   end
 
   @doc "What stands for a string or number that is told apart from others."

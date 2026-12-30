@@ -77,7 +77,7 @@ defmodule SalesTaxPolicy do
 end
 ```
 
-The sales-tax example includes [shared rules](../examples/sales_tax/common.md) and [North rules](../examples/sales_tax/north.md). The reflected Ecto values and the independent `approved:` snapshot must agree. Adding a value to `TaxQuote.tax_code` triggers a release recompile and rejects the old snapshot. The application can load or cast the schema in its normal flow and supply the resulting struct. Writ performs no database queries.
+The sales-tax example includes [shared rules](https://github.com/dbernheisel/writ/blob/main/examples/sales_tax/common.md) and [North rules](https://github.com/dbernheisel/writ/blob/main/examples/sales_tax/north.md). The reflected Ecto values and the independent `approved:` snapshot must agree. Adding a value to `TaxQuote.tax_code` triggers a release recompile and rejects the old snapshot. The application can load or cast the schema in its normal flow and supply the resulting struct. Writ performs no database queries.
 
 Array-valued Ecto enums represent multiple simultaneous values. The finite matcher reads scalar facts. If a workflow depends on membership in an array, derive a boolean or enum fact in application code and select that field.
 

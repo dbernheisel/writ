@@ -12,6 +12,8 @@ defmodule Writ.Markdown do
       sections =
         rest
         |> visible_lines()
+        |> Enum.to_list()
+        |> whole!(source)
         |> Enum.chunk_while(nil, &line!/2, &close_section(&1, nil))
 
       case sections do
@@ -26,6 +28,40 @@ defmodule Writ.Markdown do
           source
         )
     end
+  end
+
+  defp whole!(lines, source) do
+    with {heading, number} <- Enum.find(lines, &match?({"# " <> _, _}, &1)) do
+      Diagnostic.fail!(
+        :invalid_source,
+        "a file has one scope, so #{inspect(heading)} needs a file of its own",
+        source,
+        number
+      )
+    end
+
+    with {text, number} <- loose(lines),
+         do: Diagnostic.fail!(:invalid_table, not_a_row(text), source, number)
+
+    lines
+  end
+
+  @doc """
+  The first line that comes right after a table's row and isn't one. Markdown takes it as part
+  of the table, so it can be a row that lost its first `|`.
+  """
+  def loose(lines) do
+    lines
+    |> Enum.zip(Enum.drop(lines, 1))
+    |> Enum.find_value(fn {{row, _}, {text, _} = line} ->
+      if String.starts_with?(String.trim(row), "|") and
+           not (String.trim(text) =~ ~r/\A(\||#|\z)/),
+         do: line
+    end)
+  end
+
+  def not_a_row(text) do
+    "a table's rows start with |, and an empty line ends the table; got #{inspect(String.trim(text))}"
   end
 
   defp scope!(name, source, number, contract) do

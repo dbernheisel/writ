@@ -206,12 +206,18 @@ if Code.ensure_loaded?(Lynx.Case) do
     end
 
     defp ensures({:between, low, high}, result, fill) do
-      limits = [
-        low && quote(do: unquote(result) >= unquote(fill.(low))),
-        high && quote(do: unquote(result) <= unquote(fill.(high)))
-      ]
+      limits =
+        for {limit, compare} <- [{low, :>=}, {high, :<=}], limit != nil do
+          filled = fill.(limit)
+          holds = {compare, [context: __MODULE__, imports: [{2, Kernel}]], [result, filled]}
 
-      and_all([quote(do: is_integer(unquote(result))) | Enum.reject(limits, &is_nil/1)])
+          # Every integer is less than nil. Only what a function returns can be something else.
+          if match?({:call, _, _, _}, limit),
+            do: quote(do: is_integer(unquote(filled)) and unquote(holds)),
+            else: holds
+        end
+
+      and_all([quote(do: is_integer(unquote(result))) | limits])
     end
 
     defp ensures({:is, expression}, result, fill),

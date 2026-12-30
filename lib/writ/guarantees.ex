@@ -58,6 +58,9 @@ defmodule Writ.Guarantees do
   end
 
   defp rows!(lines, source, number) do
+    with {text, line} <- Writ.Markdown.loose(lines),
+         do: fail!(Writ.Markdown.not_a_row(text), source, line, :invalid_table)
+
     case Enum.filter(lines, &String.starts_with?(elem(&1, 0), "|")) do
       [{head, line}, {divider, _} | [_ | _] = rows] ->
         dividers = cells(divider)

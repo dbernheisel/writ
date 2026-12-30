@@ -121,7 +121,12 @@ defmodule Writ.ProtocolCompilerTest do
 
     write.("{:checkout, 1}")
     File.write!(page, String.replace(File.read!(page), "(cart, {", "(Cart, {"))
-    assert {_, 0} = compile(dir)
+    assert {output, 1} = compile(dir)
+
+    # A name without a Pattern is what the server's clauses take.
+    assert output =~
+             "error: lib/page.ex:2: Page.run/1 calls Cart {:checkout, integer()}, but " <>
+               "lib/checkout.md has no such call to cart; it has the call :checkout"
 
     write.(":chekout")
     File.write!(page, String.replace(File.read!(page), "(cart, :", "(Cart, :"))
@@ -294,5 +299,36 @@ defmodule Writ.ProtocolCompilerTest do
 
     assert {output, 0} = mix(dir, "test", [], "test")
     assert output =~ "3 passed"
+  end
+
+  test "the order events example fails as its page says", %{tmp_dir: dir} do
+    project(dir, @cart)
+    source = File.read!("examples/protocols/orders.ex")
+
+    protocols =
+      for name <- ["packing.md", "revenue.md"],
+          do: {name, File.read!("examples/protocols/#{name}")}
+
+    without = fn text, part -> edit(text, ~r/^.*#{Regex.escape(part)}.*\n/m, "") end
+    write = fn name, text -> File.write!(Path.join([dir, "lib", name]), text) end
+
+    [_, sent, packing, revenue] =
+      Regex.run(
+        ~r/^error: (lib.orders.ex.*?)\n.*^error: (lib.packing.*?)\nerror: (lib.revenue.*?)\n/ms,
+        File.read!("docs/order_events.md")
+      )
+
+    write.("orders.ex", without.(source, "handle_info({:cancelled"))
+    for {name, text} <- protocols, do: write.(name, without.(text, "cancelled"))
+    assert {output, 1} = compile(dir)
+    assert output =~ sent
+
+    for {name, text} <- protocols, do: write.(name, text)
+    assert {output, 1} = compile(dir)
+    assert output =~ packing
+    assert output =~ revenue
+
+    write.("orders.ex", source)
+    assert {_, 0} = compile(dir)
   end
 end

@@ -21,7 +21,7 @@ A scalar yields a single value. A collected decision yields a list of distinct e
 
 ## File and row structure
 
-Start a file with a scope heading such as `# NORTH` or `# COMMON`. The default scope axis is `:region`. Configure `scope: :jurisdiction` to select another declared field. Scope names are case-insensitive and `common` is reserved for shared rules.
+Start a file with a scope heading such as `# NORTH` or `# COMMON`. The default scope axis is `:region`. Configure `scope: :jurisdiction` to select another declared field. Scope names are case-insensitive and `common` is reserved for shared rules. A file has one scope, and a second `# ` heading is an error. So is a line right after a table that doesn't start with `|`, since it could be a row that lost it.
 
 A heading such as `## collection_treatment` introduces one contiguous table. Several decision headings can share a file. Fenced code blocks are skipped so a prose example does not add executable rows.
 

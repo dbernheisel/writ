@@ -5,6 +5,8 @@ defmodule Writ.SalesTax2026Test do
 
   alias Writ.Examples.SalesTax2026, as: Tax
 
+  doctest_file("docs/sales_tax_2026.md")
+
   @august ~D[2026-08-08]
 
   test "Texas uses rolling receipts and exposes the exact safe-harbor boundary" do

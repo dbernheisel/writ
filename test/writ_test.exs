@@ -175,6 +175,20 @@ defmodule WritTest do
              Writ.compile(Facts, put_north(damaged), @opts)
   end
 
+  test "strict Markdown reads all of a file or none of it" do
+    north = String.trim_trailing(@north)
+
+    for {markdown, detail} <- [
+          {north <> "\n\n# SOUTH", "a file has one scope"},
+          {north <> "\nlast | row |", "a table's rows start with |"}
+        ] do
+      line = markdown |> String.split("\n") |> length()
+      assert {:error, diagnostic} = Writ.compile(Facts, put_north(markdown), @opts)
+      assert %{source: "fixtures/north.md", line: ^line} = diagnostic
+      assert diagnostic.detail =~ detail
+    end
+  end
+
   test "strict Markdown rejects duplicate rule identifiers" do
     damaged = String.replace(@north, "north-guide", "north-new")
 

@@ -49,8 +49,8 @@ defmodule Writ.Protocol do
   decision declares. It also needs one for `uncovered` and `not_applicable`
   when the policy can return them, written `decision → uncovered` in `On`.
 
-  `check/2` explores every run of the protocol, in every order the BEAM
-  could deliver its messages, and reports:
+  `check/2` explores the runs of the protocol, with one instance of each process, in every
+  order the BEAM could deliver its messages, and reports:
 
     * a message that can arrive in a state where no rule handles it
     * a call reply that the caller has no transition for
@@ -62,7 +62,11 @@ defmodule Writ.Protocol do
     * a call to a process that has stopped, or that stops before it answers
     * an inbox that can grow without limit
 
-  Call timeouts aren't explored.
+  A message that a process never gets because it has stopped is a finding with the severity
+  `:note` and the code `:lost_message`. It doesn't fail, since it's often meant.
+
+  Call timeouts, monitors, and crashes aren't explored, and a run that never stops isn't
+  compared with the Finished table.
 
   ## Holding a GenServer to its protocol
 
@@ -179,7 +183,7 @@ defmodule Writ.Protocol do
     do: Map.get_lazy(patterns, name, fn -> Pattern.named(name) end)
 
   @doc """
-  Explores every run of a protocol and reports what can go wrong.
+  Explores a protocol, in every order of its messages, and reports what can go wrong.
 
   ## Options
 

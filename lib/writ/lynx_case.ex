@@ -3,8 +3,8 @@ if Code.ensure_loaded?(Lynx.Case) do
     @moduledoc """
     Proves with [Lynx](https://hexdocs.pm/lynx) that a GenServer follows its protocol.
 
-    `Writ.ProtocolCase` runs each transition once. This explores every run instead: every
-    choice that the other processes can make, in every order that their messages can arrive.
+    `Writ.ProtocolCase` runs each transition once. This explores every run of up to `:turns`
+    turns instead: every choice that the other processes can make, in every order that their messages can arrive.
     Lynx translates the server's compiled code to Lean, whose kernel checks the result.
 
         defmodule MyApp.OrderLawTest do
@@ -71,7 +71,8 @@ if Code.ensure_loaded?(Lynx.Case) do
     ## What a proof covers
 
     The values that `start` and `message` give, one process of each kind, and the turns that the clients
-    take. It checks each reply, each state, and what the server sends to other processes. Of what
+    take. A transition that takes more turns to reach isn't checked, and isn't listed. The proof relies
+    on Lynx's translation, and on the loop that Writ puts in place of the GenServer's. It checks each reply, each state, and what the server sends to other processes. Of what
     it sends itself it checks only what arrives. A GenServer timeout isn't supported, nor a name
     that a process is registered under. A process that the server calls never stops, so `call → exit` isn't explored.
     """
@@ -135,6 +136,8 @@ if Code.ensure_loaded?(Lynx.Case) do
       clients = for name <- others, client?(protocol, name), do: name
       if clients == [], do: raise(ArgumentError, "a law needs a process that starts something")
 
+      turns = law[:turns] || 3
+
       %{
         server: server,
         process: process,
@@ -154,11 +157,14 @@ if Code.ensure_loaded?(Lynx.Case) do
         unstarted: unstarted(protocol, process, init),
         allowed: allowed(protocol, process, init),
         others:
-          for(name <- others, do: other(protocol, name, process, init, name in clients, kinds)),
+          for(
+            name <- others,
+            do: other(protocol, name, process, init, name in clients, kinds, turns)
+          ),
         tasks:
           for({name, %{owner: ^process} = task} <- protocol.tasks, do: {name, results(task)}),
         patterns: patterns(protocol, init),
-        turns: law[:turns] || 3,
+        turns: turns,
         depth: law[:depth] || 100,
         trust: law[:trust] || :kernel,
         cutoffs: law[:cutoff] || [],
@@ -288,7 +294,7 @@ if Code.ensure_loaded?(Lynx.Case) do
 
     ## The other processes
 
-    defp other(p, name, process, init, client?, kinds) do
+    defp other(p, name, process, init, client?, kinds, turns) do
       rules = for rule <- p.rules, rule.process == name, do: rule(p, rule, name, kinds)
 
       if client? and Enum.any?(rules, &match?({_, {:receive, _, :call, _}, _}, &1)),
@@ -302,6 +308,7 @@ if Code.ensure_loaded?(Lynx.Case) do
         spec: %{
           server: process,
           init: init,
+          turns: turns,
           rules: rules,
           initial: p.processes[name].initial,
           finished: if(finished, do: finished.states, else: :any)
@@ -773,7 +780,8 @@ if Code.ensure_loaded?(Lynx.Case) do
             server_law(follows_its_protocol,
               servers: unquote(specs),
               clients: unquote(for name <- clients, do: {name, {named(module, name), nil}}),
-              turns: unquote(plan.turns),
+              # The last one is only for what is still in the inbox.
+              turns: unquote(plan.turns + 1),
               instances: 1,
               history: {Writ.Law.Check, nil},
               invariants: [

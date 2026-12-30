@@ -14,6 +14,24 @@ end
 
 compile.(cart, Writ.LynxCase.Cart)
 
+# Sends something wrong only the second time that a payment is declined, which is the last thing
+# that happens in three turns.
+late =
+  cart
+  |> String.replace("status: :open}}", "status: :open, tries: state.tries + 1}}")
+  |> String.replace("status: :open]", "status: :open, tries: 0]")
+  |> String.replace(
+    "  def handle_cast({:declined, _reason}, %{status: :paying} = state) do",
+    """
+      def handle_cast({:declined, _reason}, %{status: :paying, tries: 1} = state) do
+        send(state.shopper, :bogus)
+        {:noreply, %{state | status: :open}}
+      end
+
+      def handle_cast({:declined, _reason}, %{status: :paying} = state) do
+    """
+  )
+
 defmodule Writ.LynxCase.CartTest do
   use Writ.LynxCase,
     server: Writ.LynxCase.Cart,
@@ -52,6 +70,8 @@ mistakes = [
        "shopper got [{info, receipt}, {info, retry}] from cart",
        "which isn't what the protocol says it sends there"
      ]},
+  LastMessage:
+    {":bogus", ":bogus", ["bogus", "which isn't what the protocol says it sends there"]},
   WrongContent:
     {"{:pay, self()}", "{:paid, self()}",
      [
@@ -61,10 +81,11 @@ mistakes = [
 ]
 
 for {name, {right, wrong, expected}} <- mistakes do
-  true = cart =~ right
+  source = if name == :LastMessage, do: late, else: cart
+  true = source =~ right
   server = Module.concat(Writ.LynxCase, "#{name}Cart")
 
-  compile.(String.replace(cart, right, wrong), server)
+  compile.(String.replace(source, right, wrong), server)
   law = Module.concat(server, Test)
 
   defmodule law do

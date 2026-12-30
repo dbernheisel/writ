@@ -110,6 +110,48 @@ defmodule Writ.SendersTest do
 
   defp problems(result), do: Enum.reject(result.findings, &(elem(&1, 0) == :note))
 
+  test "a name without a pattern is only what the server takes", %{tmp_dir: dir} do
+    caller = """
+    defmodule Lobby do
+      def one, do: send(Desk, :ring)
+      def two, do: send(Desk, {:ring, 1})
+    end
+    """
+
+    assert [{:error, _, message}] = check(dir, [@desk, caller]).findings
+    assert message =~ "Lobby.two/0 sends Desk {:ring, integer()}"
+    assert message =~ "it has the info :ring"
+
+    tuple = edit(@desk, "handle_info(:ring,", "handle_info({:ring, _},")
+    assert [{:error, _, "Lobby.one/0 " <> _}] = check(dir, [tuple, caller]).findings
+
+    clauses =
+      "handle_info({:ring, _}, state), do: {:noreply, state}\n    def handle_info(:ring, state)"
+
+    both = edit(@desk, "handle_info(:ring, state)", clauses)
+    assert check(dir, [both, caller]).findings == []
+  end
+
+  test "an atom isn't a string that the protocol has", %{tmp_dir: dir} do
+    protocol = edit(@protocol, "`{:cancel, _}`", "`{:cancel, \"early\"}`")
+    desk = edit(@desk, "handle_cast({:cancel, _},", "handle_cast({:cancel, \"early\"},")
+
+    caller = """
+    defmodule Lobby do
+      def one(desk, id) when is_binary(id), do: Desk.cancel(desk, id)
+      def two(desk, id) when is_atom(id), do: Desk.cancel(desk, id)
+      def three(desk, rest), do: Desk.cancel(desk, "ear" <> rest)
+      def four(desk, rest), do: Desk.cancel(desk, "late" <> rest)
+    end
+    """
+
+    found = check(dir, [desk, caller], protocol: protocol).findings
+
+    # "ear" <> rest can be "early", and "late" <> rest can't.
+    assert [{:error, _, "Lobby.two/2 " <> _}, {:error, _, "Lobby.four/2 " <> _}] =
+             Enum.filter(found, &(elem(&1, 0) == :error))
+  end
+
   test "accepts what the protocol has", %{tmp_dir: dir} do
     caller = """
     defmodule Lobby do

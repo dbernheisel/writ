@@ -103,6 +103,10 @@ defmodule Writ.Protocol.Pattern do
     {:tag, name |> Atom.to_string() |> String.split(" → ") |> List.last() |> String.to_atom()}
   end
 
+  @doc "A name in one of its shapes: the atom for 1, or a tuple of that size."
+  def sized(name, 1), do: {:is, name}
+  def sized(name, size), do: {:tuple, [{:is, name} | List.duplicate(:any, size - 1)]}
+
   @doc "The strings and numbers that a protocol's patterns tell apart."
   def literals(protocol) do
     for pattern <-

@@ -4,17 +4,25 @@ A protocol is a Markdown file that says which processes a system has, which mess
 
 | When | What is checked | How sure it is |
 | --- | --- | --- |
-| `mix compile` | The protocol can't deadlock, lose a message, or call a stopped process | Every run of the protocol is explored |
-| `mix compile` | The GenServer takes every message in every state | Decided from its patterns and conditions |
+| `mix compile` | In the protocol, no message arrives where no row handles it, no processes wait for each other, and none calls a stopped process | Every order of messages is explored, with [limits](#what-the-exploration-leaves-out) |
+| `mix compile` | The GenServer takes every message in every state | Decided from its patterns and conditions, for the shapes in the protocol |
 | `mix compile` | What the function bodies visibly do agrees with the protocol | Finds mistakes, but can't find all |
 | `mix compile` | Every message that the project sends to the server is one that it takes | Decided from the shape of the message, where Writ can tell the receiver |
 | `mix test` | Each transition gives the right reply, messages, and next state | Seen on the data you test with |
 
-See the [checkout example](../examples/protocols/checkout.md) for a whole protocol, and `Writ.Protocol` for the Transitions table.
+See [A new event on a PubSub topic](order_events.md) for a whole example, and `Writ.Protocol` for the Transitions table.
+
+### What the exploration leaves out
+
+- There is one instance of each process. Two shoppers with one cart can do more than one shopper can.
+- Up to 3 messages can wait from one process to another. A protocol in which more can is an error, not a pass.
+- Call timeouts, monitors, and crashes of a process aren't part of it, unless you write them down as messages.
+- A run that goes on forever isn't compared with the Finished table. Only one that stops is.
+- A message to a process that has stopped is lost, as on the BEAM. That's often fine, so `Writ.Protocol.check/2` reports it as a note, `:lost_message`, which doesn't fail and which `mix compile` doesn't print.
 
 ## Messages
 
-A message is matched by its atom, or by the first element of its tuple: `declined` is `:declined` or `{:declined, reason}`. When that isn't enough, add a `Pattern` column:
+A message is matched by its atom, or by the first element of its tuple: `declined` is `:declined` or `{:declined, reason}`. Which of them it is comes from the server's clauses, so a caller can't send `{:declined, reason}` to a server that only matches on `:declined`. When that isn't enough, add a `Pattern` column:
 
 ```markdown
 | Message | Kind | From    | To   | Pattern                       | Replies    |
@@ -242,11 +250,11 @@ use Writ.ProtocolCase, server: MyApp.Cart, walks: 100
 def generate(:declined), do: {:declined, StreamData.string(:ascii)}
 ```
 
-A pattern such as `{:book, string, integer}` needs no `generate`. A failure is cut down to the fewest steps that still show it. A walk is a sample, not a proof. When all walks pass, the test prints the transitions that none of them took, so you can see what the sample left out.
+A pattern such as `{:book, string, integer}` needs no `generate`. A failure is shortened to a few steps that still show it, usually the fewest. A walk is a sample, not a proof. When all walks pass, the test prints the transitions that none of them took, so you can see what the sample left out.
 
 ## Proofs
 
-A generated test runs each transition once. `Writ.LynxCase` explores every run instead: each choice that the other processes can make, in every order that their messages can arrive. It uses [Lynx](https://hexdocs.pm/lynx), which translates the server's compiled code to Lean and checks it there:
+A generated test runs each transition once. `Writ.LynxCase` explores every run of a limited length instead: each choice that the other processes can make, in every order that their messages can arrive. It uses [Lynx](https://hexdocs.pm/lynx), which translates the server's compiled code to Lean and checks it there:
 
 ```elixir
 defmodule MyApp.CartLawTest do
@@ -259,6 +267,6 @@ defmodule MyApp.CartLawTest do
 end
 ```
 
-A failure lists the steps that lead to it, in the protocol's words. The proof covers the message values you give, one process of each kind, and a limited number of turns for each client.
+A failure lists the steps that lead to it, in the protocol's words. The proof covers the message values you give, one process of each kind, and at most `turns:` turns for each client, 3 unless you say otherwise. A transition that takes more turns to reach isn't checked, and Writ doesn't list it. The proof also relies on Lynx's translation, and on the small loop that Writ puts in place of the GenServer's.
 
 This needs `{:lynx, "~> 0.4.0", only: :test}` and Lean. It suits servers that mostly decide something. One that uses ETS, `Registry` or much of the standard library often can't be translated. Use the generated tests for those.

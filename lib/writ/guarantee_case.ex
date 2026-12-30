@@ -27,7 +27,7 @@ defmodule Writ.GuaranteeCase do
 
     * **all cases** - the arguments have at most `:limit` combinations, so each one is run.
     * **proven** - the other arguments are integers, and Lean proved the row for every one of
-      them. That needs [Lynx](https://hexdocs.pm/lynx).
+      them that `For` allows, as Lynx translates the code. That needs [Lynx](https://hexdocs.pm/lynx).
     * **sampled** - neither fits, so the row is run on random values, which can miss a mistake. That needs
       [StreamData](https://hexdocs.pm/stream_data). Without it such a row fails.
 

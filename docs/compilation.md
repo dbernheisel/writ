@@ -98,13 +98,13 @@ When a transition calls another process, each reply needs a branch that does wha
 error: lib/cart.ex:18: MyApp.Cart has no branch for checkout while open, after charge → declined
 ```
 
-The compiler also explores every run of the protocol and fails when one can deadlock, wait forever for an answer, or go wrong in another way that `Writ.Protocol.check/2` finds. The error lists the steps that lead there. The result is kept until the protocol or a policy it names changes.
+The compiler also explores the protocol in every order of its messages, and fails when one can deadlock, wait forever for an answer, or go wrong in another way that `Writ.Protocol.check/2` finds. The error lists the steps that lead there. The result is kept until the protocol or a policy it names changes.
 
-The check covers which messages, replies, next states, and sends the code has. It doesn’t check the data in them. The exploration doesn’t cover call timeouts, and it takes every process to behave as the protocol says, so it proves no more than that for a process without a checked module. Elixir warns about a module that names a protocol in a project without the `:writ` compiler.
+The check covers which messages, replies, next states, and sends the code has. It doesn’t check the data in them. The exploration [has limits](protocols.md#what-the-exploration-leaves-out), and it takes every process to behave as the protocol says, so it proves no more than that for a process without a checked module. Elixir warns about a module that names a protocol in a project without the `:writ` compiler.
 
 ## Comparing a draft
 
-Use the same options and relative source names to compare a draft with a compiled release. Pass the actual Markdown contents as named strings. The tuples below refer to the files and modules in the [quick start](../README.md#quick-start).
+Use the same options and relative source names to compare a draft with a compiled release. Pass the actual Markdown contents as named strings. The tuples below refer to the files and modules in the [quick start](../README.md#decide-with-a-policy).
 
 ```elixir
 fields = [

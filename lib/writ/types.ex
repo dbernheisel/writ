@@ -53,15 +53,38 @@ defmodule Writ.Types do
         do: module
   end
 
+  # The ones without a certain answer matter most: a checker that says yes to them would make
+  # Writ accept what isn't handled.
   defp known?(checker) do
-    ask = [
-      yes: ask({:ok, unknown()}, [{:ok, any()}], :yes),
-      no: ask({:ok, unknown()}, [{:error, any()}], :no),
-      maybe: ask(unknown(), [{:ok, any()}], :maybe)
+    item = var()
+
+    questions = [
+      {:yes, {:ok, unknown()}, {:ok, any()}, nil},
+      {:no, {:ok, unknown()}, {:error, any()}, nil},
+      {:maybe, unknown(), {:ok, any()}, nil},
+      {:yes, value(:integer), item, guard(:integer, item)},
+      {:yes, value(:integer), item, guard(:number, item)},
+      {:no, value(:integer), item, guard(:atom, item)},
+      {:maybe, value(:integer), item, remote(:erlang, :>, [item, 0])},
+      {:maybe, value(:integer), 1, nil},
+      {:maybe, value(:string), "one", nil},
+      {:maybe, value(:list), [{:|, [], [any(), any()]}], nil},
+      {:maybe, value(:list), [], nil},
+      {:maybe, value(:atom), :one, nil},
+      {:maybe, value(:map), {:%{}, [], [one: any()]}, nil},
+      {:maybe, unknown(), item, remote(:erlang, :<, [item, item])}
     ]
 
-    settle({:__block__, [], Keyword.values(ask)}, checker)
-    |> then(&match?({:ok, _, %{yes: :yes, no: :no, maybe: :maybe}, _}, &1))
+    asked =
+      for {{_, subject, pattern, guard}, index} <- Enum.with_index(questions),
+          do: ask(subject, [if(guard, do: {:guarded, pattern, guard}, else: pattern)], index)
+
+    expected = for {{answer, _, _, _}, index} <- Enum.with_index(questions), do: {index, answer}
+
+    case settle(aside(asked, :ok), checker) do
+      {:ok, _, answers, _} -> Enum.all?(expected, fn {id, answer} -> answers[id] == answer end)
+      _ -> false
+    end
   end
 
   @doc "An expression that could be anything."

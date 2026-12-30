@@ -21,7 +21,7 @@ defmodule MyApp.BillingTest do
 end
 ```
 
-This is for modules with plain functions. For a GenServer, see [Protocols](protocols.md). See the [billing example](../examples/guarantees/billing.md) for a whole table.
+This is for modules with plain functions. For a GenServer, see [Protocols](protocols.md). See [The rules of a billing module](billing.md) for a whole example.
 
 ## How sure it is
 
@@ -30,7 +30,7 @@ Writ uses the strongest check that fits the row, and prints which one it was:
 | Printed | When | What it means |
 | --- | --- | --- |
 | `checked all 15 cases` | The arguments have at most 10,000 combinations | Each one was run |
-| `proven for all values` | The other arguments are integers, and the rule is simple | [Lynx](https://hexdocs.pm/lynx) translated the code, and Lean proved the row for every integer |
+| `proven for all values` | The other arguments are integers, and the rule is simple | [Lynx](https://hexdocs.pm/lynx) translated the code, and Lean proved the row for every integer that `For` allows, with each of the listed values |
 | `sampled with 1000 random values, not proven` | Anything else | It can still be wrong for a value that wasn't tried |
 
 A row with integers is run on random values first. If one of them fails, the test shows it, made as small as possible:
@@ -95,5 +95,9 @@ Lean gets the same steps for every row: open the functions, take each branch, an
 - arguments with more than 24 combinations besides the integers
 
 Those rows are sampled, and the test says why they aren't proven.
+
+A proof is as right as Lynx's translation of your code. The function that runs is still the one that Elixir compiled.
+
+A limit such as `cap(kind)` has to be a number: a row in which it's `nil` fails.
 
 A guarantee compares the code with your sentence. Whether the sentence is right is still up to you.

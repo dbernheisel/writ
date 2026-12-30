@@ -275,4 +275,84 @@ defmodule Writ.CacheTest do
     # And no longer once it's gone.
     assert {%{problems: [], callers: [], servers: []}, _} = again(dir, later, project)
   end
+
+  # What each module can be, so that any of them can be next to any other. A kept result that
+  # should have been read again shows as a difference from checking everything, in again/4.
+  @variants %{
+    "Till" => [
+      {"handle_call({:add, _}", "handle_call({:add, n}"},
+      {"handle_call({:add, _}, _from, state)",
+       "handle_call({:add, n}, _from, state) when is_integer(n)"},
+      {"handle_call({:add, _}", "handle_call({:add, :all}"},
+      {"def init(_), do: {:ok, %{}}",
+       "def init(_), do: {:ok, %{}}\n  def handle_info(:tick, state), do: {:noreply, state}"},
+      {"def init(_), do: {:ok, %{}}",
+       "def init(_), do: {:ok, %{}}\n  def handle_info({:tick, _}, state), do: {:noreply, state}"},
+      {"GenServer.call(__MODULE__, message)", "CacheTest.Relay.pass(__MODULE__, message)"}
+    ],
+    "Reply" => [{"do: :ok", "do: :error"}, {"do: :ok", "do: CacheTest.Clock.now()"}],
+    "Price" => [
+      {"do: 5", "do: \"5\""},
+      {"of(_item), do: 5", "of(item), do: item"},
+      {"do: 5", "do: CacheTest.Clock.now()"}
+    ],
+    "Shop" => [
+      {"def buy", "\n\n  def other, do: 1\n  def buy"},
+      {"CacheTest.Till.add({:add, CacheTest.Price.of(item)})",
+       "(case CacheTest.Till.add({:add, CacheTest.Price.of(item)}) do\n :error -> 1\n end)"},
+      {"def buy(item), do: ", "def tick, do: send(CacheTest.Till, :tick)\n  def buy(item), do: "},
+      {"{:add, CacheTest.Price.of(item)}", "{:sub, item}"}
+    ],
+    "Clock" => [{"do: 1", "do: :ok"}, {"do: 1", "do: \"1\""}],
+    "Relay" => [
+      {"GenServer.call(to, message)", "GenServer.call(to, {:add, message})"},
+      {"GenServer.call(to, message)", "GenServer.cast(to, message)"}
+    ]
+  }
+
+  @relay """
+  defmodule CacheTest.Relay do
+    def pass(to, message), do: GenServer.call(to, message)
+  end
+  """
+
+  test "never keeps what an edit changed, whatever the edits", %{tmp_dir: dir} do
+    ticking =
+      @protocol
+      |> put_text(
+        "| added |\n\n## Patterns",
+        "| added |\n| tick | info | clerk | till | | |\n\n## Patterns"
+      )
+      |> put_text("| added | | open |\n", "| added | | open |\n| till | open | tick | | | |\n")
+
+    protocols = [@protocol, ticking, put_text(@protocol, "{:add, integer}", "{:add, _}")]
+    whole = Map.put(@project, "Relay", @relay)
+    modules = Map.keys(@variants)
+
+    {_, _, _, seen} =
+      Enum.reduce(1..60, {whole, @protocol, @nothing, MapSet.new()}, fn _,
+                                                                        {project, protocol, now,
+                                                                         seen} ->
+        name = Enum.random(modules)
+
+        project =
+          case Enum.random([nil | @variants[name]]) do
+            nil -> Map.put(project, name, whole[name])
+            {from, to} -> Map.put(project, name, put_text(whole[name], from, to))
+          end
+
+        protocol = if :rand.uniform(4) == 1, do: Enum.random(protocols), else: protocol
+        {found, now} = again(dir, now, project, protocol)
+        {project, protocol, now, MapSet.put(seen, found.problems)}
+      end)
+
+    # The edits do lead to different problems.
+    assert MapSet.size(seen) > 5
+  end
+
+  defp put_text(source, from, to) do
+    edited = String.replace(source, from, to)
+    refute edited == source
+    edited
+  end
 end

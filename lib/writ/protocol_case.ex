@@ -2,7 +2,7 @@ defmodule Writ.ProtocolCase do
   @moduledoc """
   Tests a GenServer against its protocol, one test for each transition.
 
-  The compiler proves that a server takes every message in every state. What it does
+  The `:writ` compiler checks that a server takes every message in every state. What it does
   with them can depend on any code, so that is tested by running it. The tests come from
   the protocol alone: Writ reads there what the server must reply, send, start, and
   become, and never learns it from the code.
@@ -16,7 +16,7 @@ defmodule Writ.ProtocolCase do
         def message(:declined), do: {:declined, :card_expired}
       end
 
-  For the [checkout](examples/protocols/checkout.md) protocol that gives three tests:
+  For the [checkout](https://github.com/dbernheisel/writ/blob/main/examples/protocols/checkout.md) protocol that gives three tests:
 
       test open: checkout → replies accepted, moves to paying
       test paying: charged → moves to closed
@@ -207,6 +207,15 @@ defmodule Writ.ProtocolCase do
         walks: walks!(opts),
         walk_length: positive!(opts, :walk_length, 20)
       })
+
+    states = protocol.processes[process].states
+
+    # The tests are named after the state that the server moves to, so they have to see it.
+    if table == nil and length(states) > 1 do
+      raise ArgumentError,
+            "the tests need to know the state of #{inspect(opts[:server])}, which can be " <>
+              "#{Enum.join(states, ", ")}; give state: or add a States table"
+    end
 
     tests =
       for {step, index} <- Enum.with_index(plan.steps),

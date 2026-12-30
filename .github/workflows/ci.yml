@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same versions as in mise.toml. Writ is tied to Elixir's type checker.
+  ELIXIR: "1.20.2"
+  OTP: "29.0"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ env.ELIXIR }}
+          otp-version: ${{ env.OTP }}
+          version-type: strict
+      - uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build
+            ~/.elan
+          key: test-${{ runner.os }}-${{ env.OTP }}-${{ env.ELIXIR }}-${{ hashFiles('mix.lock') }}
+      - run: mix deps.get --check-locked
+      # Lynx says which Lean it needs, and builds a library with it.
+      - name: Install Lean
+        run: |
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          "$HOME/.elan/bin/elan" default "$(cat deps/lynx/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - run: mix compile --warnings-as-errors
+      - run: mix test --warnings-as-errors
+
+  # Writ without StreamData and Lynx, as in most projects outside of their tests.
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ env.ELIXIR }}
+          otp-version: ${{ env.OTP }}
+          version-type: strict
+      - run: mix format --check-formatted
+      - run: mix deps.get --check-locked
+      - run: mix compile --no-optional-deps --warnings-as-errors
+        env:
+          MIX_ENV: prod

@@ -124,8 +124,8 @@ defmodule Writ.Guarantees.Check do
     do: if(Types.type?(type, value), do: :ok, else: "should be #{type}")
 
   defp holds({:between, low, high}, {:ok, value}, module, values) do
-    with {:ok, low} <- expected(low, module, values),
-         {:ok, high} <- expected(high, module, values) do
+    with {:ok, low} <- limit(low, module, values),
+         {:ok, high} <- limit(high, module, values) do
       cond do
         is_number(value) and (low == nil or value >= low) and (high == nil or value <= high) ->
           :ok
@@ -175,7 +175,18 @@ defmodule Writ.Guarantees.Check do
     end
   end
 
-  defp expected(nil, _module, _values), do: {:ok, nil}
+  # Anything can be compared in Elixir, and every number is less than nil.
+  defp limit(nil, _module, _values), do: {:ok, nil}
+
+  defp limit(expression, module, values) do
+    case expected(expression, module, values) do
+      {:ok, value} when not is_number(value) ->
+        "can't be compared: #{shown(expression, values)} is #{inspect(value)}, not a number"
+
+      other ->
+        other
+    end
+  end
 
   defp expected(expression, module, values) do
     case attempt(fn -> evaluate(expression, module, values) end) do

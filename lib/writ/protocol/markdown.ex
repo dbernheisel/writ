@@ -37,7 +37,11 @@ defmodule Writ.Protocol.Markdown do
           |> section(sections, "transitions", &transitions/3)
           |> section(sections, "finished", &finished/3)
 
-        errors = errors ++ unknown_sections(sections, source) ++ required(sections, source)
+        errors =
+          errors ++
+            unknown_sections(sections, source) ++
+            required(sections, source) ++ stray(rest, source)
+
         errors = if errors == [], do: validate(protocol), else: errors
 
         case errors do
@@ -115,6 +119,20 @@ defmodule Writ.Protocol.Markdown do
         source,
         start
       )
+    end
+  end
+
+  defp stray(lines, source) do
+    headings =
+      for {"# " <> _ = heading, number} <- lines do
+        text = "a file has one protocol, so #{inspect(heading)} needs a file of its own"
+        Finding.error(:invalid_source, text, source, number)
+      end
+
+    with {text, number} <- Writ.Markdown.loose(lines) do
+      [Finding.error(:invalid_table, Writ.Markdown.not_a_row(text), source, number) | headings]
+    else
+      nil -> headings
     end
   end
 
